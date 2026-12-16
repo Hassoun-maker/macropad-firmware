@@ -5,7 +5,7 @@
 - `hiiiii_s3/` – small example controller (ESP32-S3), with `PadOTA.h`
 
 Every change is compiled by GitHub (Actions tab). The update files are on the **Latest firmware** release:
-https://github.com/Hassouna-maker/macropad-firmware/releases/tag/latest
+https://github.com/Hassoun-maker/macropad-firmware/releases/tag/latest
 
 File names are `<board>_<usb|ota>[_<address>].bin`:
 - `_usb_0x0`: full install over USB at 0x0 (erases settings)
