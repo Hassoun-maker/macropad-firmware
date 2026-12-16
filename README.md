@@ -7,8 +7,12 @@
 Every change is compiled by GitHub (Actions tab). The update files are on the **Latest firmware** release:
 https://github.com/Hassouna-maker/macropad-firmware/releases/tag/latest
 
-In the pad's setup page: `macropad_s3.ino.bin` goes in the main board area, `joystick_c6.ino.bin` in the stick area,
-and a controller's `.ino.bin` under **Wireless controllers**.
+File names are `<board>_<usb|ota>[_<address>].bin`:
+- `_usb_0x0`: full install over USB at 0x0 (erases settings)
+- `_usb_0xE000`: USB reinstall at 0xE000 (keeps settings)
+- `_ota`: upload in the pad's setup page (`macropad_s3_ota.bin` / `macropad_esp32_ota.bin` in the main board area, `joystick_c6_ota.bin` in the stick area)
+
+Boards: `macropad_s3` (ESP32-S3 pad), `macropad_esp32` (original 30-pin ESP32 pad), `joystick_c6` (the stick).
 
 ## Your own controllers (updates by radio from the pad)
 Copy `hiiiii_s3/PadOTA.h` next to your sketch, then:

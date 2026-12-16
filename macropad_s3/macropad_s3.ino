@@ -3184,7 +3184,7 @@ async function cancelStick(){await fetch('/api/ota/stickcancel',{method:'POST'})
 function upFw(k){
   const f=document.getElementById(k=='pad'?'fpad':'fstick').files[0],st=document.getElementById('fwst');
   if(!f){alert('Choose a .bin file first.');return;}
-  if(/merged|bootloader|partitions/i.test(f.name)&&!confirm(f.name+' looks like the wrong file: the right one ends in .ino.bin. Send it anyway?'))return;
+  if(/merged|bootloader|partitions|_usb_/i.test(f.name)&&!confirm(f.name+' looks like the wrong file: the right one ends in _ota.bin or .ino.bin. Send it anyway?'))return;
   if(k=='pad'&&!confirm('Update the main board now? It restarts when it is done.'))return;
   const fd=new FormData();fd.append('f',f,f.name);
   const x=new XMLHttpRequest();x.open('POST','/api/ota/'+k);
@@ -3230,7 +3230,7 @@ static String imageProblem(const uint8_t* d, size_t n, uint16_t want) {
     return "This file is for another chip. Pick the right board in Tools, then export again.";
   }
   uint32_t mg; memcpy(&mg, d + 32, 4);
-  if (mg != 0xABCD5432u) return "This is not the app file. Use the one that ends in .ino.bin (not merged, bootloader or partitions).";
+  if (mg != 0xABCD5432u) return "This is not the app file. Use the _ota.bin file (or one that ends in .ino.bin; not merged, bootloader or partitions).";
   return "";
 }
 static void otaPadUpload() {
