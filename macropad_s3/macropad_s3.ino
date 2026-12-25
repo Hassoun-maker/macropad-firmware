@@ -13,6 +13,10 @@ struct TextLine;
  *   strip 1, never shows the timer). Strip 1 (the one facing up) can show a status: a timer in its last 10 s flashes 3 times, then a song's progress
  *   (playing, and 3 s after pausing), then a stopwatch (one lap per minute), then the time left on a timer; otherwise the effect.
  *
+ * NEW in v7.5: SETUP KEYS: hold Fn and the timer button together for 3 s to open the setup page, and again to leave it, so the setup
+ *   button on GPIO21 is optional. Other keys can be picked in the setup page (General). Spare way in: hold the board's BOOT button for 3 s.
+ *   The S3 now starts with the pins of the S3 wiring sheet (only when no settings are saved yet).
+ *
  * NEW in v7.1: a pot can be a BRIGHTNESS KNOB: in the setup page pick what it controls (whole device incl. stick, strip, matrix or OLED;
  *   it scales the brightness saved in the setup page; "Reverse direction" if it turns the wrong way). Removed: the 7 matrix games and all OLED
  *   animations and movies (the OLED main screen is now the clock or the page). Saved matrix favourites / effect are converted automatically.
@@ -412,18 +416,25 @@ static const char DEFAULT_JSON[] =
   "\"sw\":15,\"swAction\":\"media:mute\"},"
   "{\"type\":\"pot\",\"pin\":34,\"bt\":\"all\",\"inv\":0}]}";
 #else
+// S3 wiring sheet: B1 4, B2 5, B3 6, B4 7, B5 15, B6 17, B7 timer 18, B8 Fn 8, encoder A 9 / B 10 / click 11, pot 1, battery divider 2,
+// strips 38 / 16, OLED 41 / 42, optional setup button 21. GPIO 19 / 20 stay free for USB.
 static const char DEFAULT_JSON[] =
-  "{\"name\":\"MacroPad\",\"power\":500,\"pmode\":0,\"pswap\":1,"
+  "{\"name\":\"MacroPad\",\"power\":500,\"pmode\":0,\"pswap\":1,\"batPin\":2,"
   "\"led\":{\"count\":8,\"bright\":60,\"count2\":0,\"bright2\":60,\"status\":1,\"hue\":160,\"fx\":\"breathe\",\"speed\":128},"
   "\"oled\":{\"on\":1,\"bright\":128,\"rot\":0,\"sleep\":0,\"page\":0,\"home\":\"clock\",\"text\":\"MacroPad\"},"
   "\"clock\":{\"on\":1,\"h24\":1,\"ssid\":\"\",\"pass\":\"\",\"tz\":\"EET-2EEST,M3.5.0/0,M10.5.0/0\"},"
   "\"components\":["
-  "{\"type\":\"button\",\"pin\":4,\"action\":\"key:ctrl+c\"},"
-  "{\"type\":\"button\",\"pin\":5,\"action\":\"key:ctrl+v\"},"
-  "{\"type\":\"button\",\"pin\":6,\"action\":\"media:playpause\"},"
-  "{\"type\":\"button\",\"pin\":7,\"action\":\"media:mute\"},"
-  "{\"type\":\"encoder\",\"a\":8,\"b\":9,\"div\":4,\"cw\":\"media:volup\",\"ccw\":\"media:voldown\","
-  "\"sw\":10,\"swAction\":\"media:mute\"}]}";
+  "{\"type\":\"button\",\"pin\":4,\"action\":\"led:next\",\"dbl\":\"led:prev\",\"long\":\"led:toggle\",\"fnAction\":\"key:ctrl+z\"},"
+  "{\"type\":\"button\",\"pin\":5,\"action\":\"key:ctrl+c\"},"
+  "{\"type\":\"button\",\"pin\":6,\"action\":\"key:ctrl+v\"},"
+  "{\"type\":\"button\",\"pin\":7,\"action\":\"media:playpause\"},"
+  "{\"type\":\"button\",\"pin\":15,\"action\":\"media:mute\"},"
+  "{\"type\":\"button\",\"pin\":17,\"action\":\"oled:main\"},"
+  "{\"type\":\"timer\",\"pin\":18},"
+  "{\"type\":\"fn\",\"pin\":8},"
+  "{\"type\":\"encoder\",\"a\":9,\"b\":10,\"div\":4,\"cw\":\"media:volup\",\"ccw\":\"media:voldown\","
+  "\"sw\":11,\"swAction\":\"media:mute\"},"
+  "{\"type\":\"pot\",\"pin\":1,\"bt\":\"all\",\"inv\":0}]}";
 #endif
 
 // ============================ Effect names ============================
@@ -505,11 +516,12 @@ static volatile bool     swMode = false;                  // the timer button wo
 static volatile uint8_t  swState = SW_IDLE;
 static volatile uint32_t swStartAt = 0, swAccum = 0;      // elapsed = swAccum (+ time since swStartAt while running)
 static uint32_t swElapsed() { return swState == SW_RUN ? swAccum + (millis() - swStartAt) : swAccum; }
-constexpr const char* FW_VERSION = "7.4";
+constexpr const char* FW_VERSION = "7.5";
 static volatile bool sotaBusy = false;                    // sending a firmware file to the stick right now
 static bool sleepAllowed() { return timerState == T_IDLE && swState == SW_IDLE && !sotaBusy; }   // never sleep with a timer / stopwatch / stick update going
 
 // battery (measured through a 100k + 100k divider on an ADC1 pin)
+static int8_t            comboA = -1, comboB = -1;        // hold both for 3 s = setup mode on / off (-1 = no such pin)
 static int8_t            batPin = -1;                     // -1 = no battery measured
 static bool              batSaver = true;                 // below 50 %: sleep sooner, dimmer LEDs
 static volatile int8_t   batPct = -1;                     // 0-100, -1 = unknown / no battery
@@ -2888,6 +2900,28 @@ static void applyConfig(JsonDocument& d) {
   fnDown = 0;
   wakeMask = 0;
   addWake(PIN_MODE_BTN);
+  // setup keys: two pins of buttons that exist in the config; -1 = automatic (Fn and the timer button, else the first two buttons)
+  {
+    int fnP = -1, tmP = -1, b1 = -1, b2 = -1, wa = d["comboA"] | -1, wb = d["comboB"] | -1;
+    bool okA = false, okB = false;
+    for (JsonObject c : d["components"].as<JsonArray>()) {
+      const String t = c["type"] | "";
+      const bool push = t == "button" || t == "timer" || t == "fn";
+      const int  q = push ? (int)(c["pin"] | -1) : (t == "encoder" ? (int)(c["sw"] | -1) : -1);
+      if (q < 0) continue;
+      if (t == "fn" && fnP < 0) fnP = q;
+      if (t == "timer" && tmP < 0) tmP = q;
+      if (t == "button") { if (b1 < 0) b1 = q; else if (b2 < 0) b2 = q; }
+      if (q == wa) okA = true;
+      if (q == wb) okB = true;
+    }
+    if (okA && okB && wa != wb)      { comboA = wa;  comboB = wb; }
+    else if (fnP >= 0 && tmP >= 0)   { comboA = fnP; comboB = tmP; }
+    else if (fnP >= 0 && b1 >= 0)    { comboA = fnP; comboB = b1; }
+    else                             { comboA = b1;  comboB = b2; }
+    if (comboB < 0) comboA = -1;
+    if (comboA >= 0) { pinMode(comboA, INPUT_PULLUP); pinMode(comboB, INPUT_PULLUP); }
+  }
   for (JsonObject c : d["components"].as<JsonArray>()) {
     if (ncomps >= MAX_COMPONENTS) break;
     String t = c["type"] | "";
@@ -3052,6 +3086,8 @@ function render(){
   let h=`<div class=card><h3>General</h3>${fld('Device name (Bluetooth)','name',cfg.name)}${fld('LED power limit in mA (USB is about 500)','power',cfg.power,1)}
   ${sel('Device mode','pmode',cfg.pmode,[[0,'Automatic (iPad found = iPad mode, else PC mode)'],[1,'Always iPad'],[2,'Always PC']],1)}
   ${sel('In PC mode, turn gui (Cmd) into Ctrl','pswap',cfg.pswap,[[1,'Yes (gui+c becomes ctrl+c)'],[0,'No']],1)}
+  ${fld('Setup keys: hold these two for 3 s to open or leave setup. First pin (-1 = automatic: Fn and timer button)','comboA',cfg.comboA,1)}
+  ${fld('Setup keys: second pin (-1 = automatic)','comboB',cfg.comboB,1)}
   ${fld('Battery pin (ADC1: S3 GPIO 1-10, ESP32 GPIO 32-39, -1 = no battery)','batPin',cfg.batPin,1)}
   ${sel('Battery saver below 50 % (sleeps sooner, dimmer LEDs)','batSave',cfg.batSave,[[1,'On'],[0,'Off']],1)}
   <small>Battery wiring: battery + to 100k to the battery pin, and 100k from that pin to GND. At 10 % the LEDs flash red, at 5 % the pad shows BATTERY EMPTY and sleeps until you restart it.</small>
@@ -3144,7 +3180,7 @@ const D={button:{type:'button',pin:4,action:'copy',rep:0,long:'',dbl:'',fnAction
 function add(t){const c={...D[t]};if(t=='pot'&&FX.dpot)c.pin=FX.dpot;cfg.components.push(c);render()}
 function del(i){cfg.components.splice(i,1);render()}
 function norm(c){
-  c.name=c.name||'MacroPad';c.power=c.power||500;c.pmode=c.pmode??0;c.pswap=c.pswap??1;c.batPin=c.batPin??-1;c.batSave=c.batSave??1;
+  c.name=c.name||'MacroPad';c.power=c.power||500;c.pmode=c.pmode??0;c.pswap=c.pswap??1;c.batPin=c.batPin??-1;c.comboA=c.comboA??-1;c.comboB=c.comboB??-1;c.batSave=c.batSave??1;
   c.led=Object.assign({count:8,bright:60,count2:0,bright2:60,status:1,hue:160,fx:'breathe',speed:128},c.led);
     c.oled=Object.assign({on:1,bright:128,rot:0,sleep:0,page:0,home:'clock',text:'MacroPad'},c.oled);
   c.clock=Object.assign({on:1,h24:1,ssid:'',pass:'',passSet:0,tz:'EET-2EEST,M3.5.0/0,M10.5.0/0',night:0,nfrom:22,nto:7,nlvl:25},c.clock);
@@ -3432,6 +3468,27 @@ static void modeButtonTick() {
   }
 }
 
+// Setup mode without a setup button: hold the two setup keys for 3 s (again to leave it).
+// Spare way in, when the keys are set up wrong: hold the board's own BOOT button for 3 s, then let go.
+static void setupComboTick() {
+  static bool armed = false, bootArmed = false, bootLong = false;     // armed = seen released since start-up, so one hold toggles once
+  static uint32_t since = 0, bootSince = 0;
+  const uint32_t now = millis();
+  if (comboA >= 0) {
+    if (digitalRead(comboA) == LOW && digitalRead(comboB) == LOW) {
+      if (!since) since = now ? now : 1;
+      if (armed && now - since >= 3000) { forceWhite = true; restartInto(!cfgMode); }
+    } else { since = 0; armed = true; }
+  }
+  if (digitalRead(0) == LOW) {
+    if (!bootSince) bootSince = now ? now : 1;
+    if (bootArmed && now - bootSince >= 3000) { bootLong = true; forceWhite = true; }
+  } else {
+    if (bootLong) restartInto(!cfgMode);                              // after letting go: a restart with BOOT held would start the flash mode
+    bootSince = 0; bootArmed = true;
+  }
+}
+
 // ============================ LED power switches ============================
 // Order matters: data line low BEFORE the LEDs lose ground, so they can't power themselves through DIN.
 static void ledPowerOn() {
@@ -3656,6 +3713,7 @@ void setup() {
   }
 
   pinMode(PIN_MODE_BTN, INPUT_PULLUP);
+  pinMode(0, INPUT_PULLUP);                               // the board's BOOT button
 
   // effect last chosen with the buttons (cleared whenever the config is saved in the web UI)
   if (profileMode == 0) profile = prefs.getUChar("prof", 0) ? 1 : 0;   // last mode until the device is recognised
@@ -3708,6 +3766,7 @@ void setup() {
 
 void loop() {
   modeButtonTick();
+  setupComboTick();
   if (cfgMode) {
     dns.processNextRequest();
     server.handleClient();
